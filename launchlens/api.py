@@ -10,7 +10,8 @@ Endpoints used (all under the `solana` network):
   /networks/solana/tokens/{address}/pools        pools for a token
   /networks/solana/pools/{pool}                  pool snapshot (liquidity, volume, txns)
   /networks/solana/pools/{pool}/ohlcv/{tf}       OHLCV candles
-  /networks/solana/dexes/pumpswap/pools          graduated pump.fun pools (discovery)
+  /networks/solana/new_pools                      newest pools, filtered to PumpSwap (discovery)
+  /networks/solana/dexes/pumpswap/pools          most-traded graduated pump.fun pools (discovery)
 Plus the CoinGecko core API /simple/price for the SOL/USD reference.
 
 Data provided by CoinGecko (https://www.coingecko.com).

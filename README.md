@@ -12,13 +12,17 @@ LaunchLens puts that base rate next to every new token. It joins a 5,417-token h
 
 > Data provided by [CoinGecko](https://www.coingecko.com/en/api). LaunchLens gives historical context, **not financial advice**.
 
+**Live report:** https://tekun.github.io/launchlens/ (static build from Dec 2, 2026, served by GitHub Pages from `docs/`).
+
 ![Dashboard](docs/screenshots/dashboard.png)
+
+![Token page](docs/screenshots/token.png)
 
 ## What is new since Dec 1, 2026 (hackathon scope)
 
 The graduation dataset (`data/memelaunch_v1.csv.gz`, CC BY 4.0) is **prior work**. It was recorded Oct 16 – Nov 30, 2026 and is reused here as an input. It is unchanged.
 
-Everything else in this repository was built for the Long Tail hackathon, starting Dec 1, 2026:
+Everything else in this repository was built for the Long Tail hackathon, starting Dec 1, 2026 (first commit Dec 2). In particular the CoinGecko integration, the cohort re-measurement (`data/cohort_snapshot.csv.gz`), the score and the whole report are new:
 
 | New component | File |
 |---|---|
@@ -65,7 +69,8 @@ The CoinGecko API is the product's source of live truth. Without it LaunchLens i
 | `GET /onchain/networks/solana/tokens/{address}/info` | Mint/freeze authority, holders and top-10 share, GT score, dev holding, launchpad details |
 | `GET /onchain/networks/solana/pools/{pool}/ohlcv/{minute,hour}` | First traded price, drawdown, peak, last trade time, active hours |
 | `GET /onchain/networks/solana/pools/{pool}` | Pool snapshot fallback |
-| `GET /onchain/networks/solana/dexes/pumpswap/pools` | Discovery: newest graduations and most-traded PumpSwap pools |
+| `GET /onchain/networks/solana/new_pools` (filtered to dex `pumpswap`) | Discovery: newest pump.fun graduations |
+| `GET /onchain/networks/solana/dexes/pumpswap/pools` | Discovery: most-traded PumpSwap pools (24 h volume) |
 | `GET /simple/price` | SOL/USD reference |
 
 Each dashboard and token page shows "Data provided by CoinGecko" with a link, following the attribution guide.
@@ -94,7 +99,13 @@ A rule with missing data scores 0, and the page reports how many points had data
 
 ## Findings (snapshot Dec 2, 2026)
 
-See the dashboard for the current numbers. The build writes every figure to `docs/data/summary.json`.
+Every figure is written to `docs/data/summary.json` by the build.
+
+- **Cohort:** all 5,417 graduations (Oct 16 – Nov 30, 2026) were sent to `/tokens/multi`; CoinGecko returned 5,267 (97%). No sampling was needed. Snapshot taken Dec 2, 2026 00:22 UTC, median token age 27 days.
+- One hour after graduating, **29.7%** of tokens are above -50% of their first price (n = 5,193).
+- Today, only **3.1%** are above -50%, **0.6%** are at 2x or more, and **44.7%** have no quoted price at all (no recent trades). Median return: -97%.
+- Older weeks fade further: 1% of the mid-October graduations are above -50% today, versus 14% of the last week of November.
+- Score back-test at 1 h (in-sample): tokens in the *Lower* band were above -50% a day later 38.9% of the time (n = 54), *Elevated* 11.5% (n = 131), *High* 0% (n = 65). At graduation, *Lower* vs *Elevated*: 33.2% vs 23.4% survive the first hour.
 
 ## Limitations
 
@@ -103,7 +114,9 @@ See the dashboard for the current numbers. The build writes every figure to `doc
 - **USD vs SOL**: "today" returns are in USD from the first USD price after graduation. SOL's own move over the period is not removed.
 - **Live features are approximations of the historical ones.** For example, current liquidity is compared with liquidity at graduation, and the hype rule only applies in the first 30 minutes.
 - **First traded price** comes from the dataset when the token is in it. Otherwise it is the open of the first OHLCV candle, available only when the pool's history fits the OHLCV window.
-- The back-test uses thresholds fitted on the same data (in-sample).
+- The back-test uses thresholds fitted on the same data (in-sample), and the 24 h outcome is known for only 262 tokens, so the 24 h band figures rest on small samples.
+- **Liquidity is the pool reserve as CoinGecko reports it.** Some very high-volume pools report a reserve of almost $0 (drained pools or wash-traded volume); LaunchLens shows the number as reported.
+- **Public API mode is slow.** Without a key the free on-chain API allows only a few calls per minute and returns many HTTP 429s; LaunchLens backs off and caches. The committed build used public mode (27 calls for 11 live token pages after caching).
 - Nothing here is a recommendation to buy or sell.
 
 ## Project layout

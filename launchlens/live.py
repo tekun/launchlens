@@ -133,6 +133,14 @@ def discover(cg: CoinGecko, n_new=8, n_active=6):
             picks.append((base, d["attributes"]["address"], label))
             got += 1
 
-    take(cg.dex_pools("pumpswap", "pool_created_at_desc"), n_new, "newest graduation")
+    # The public API rejects sort=pool_created_at_desc on dex pools, so take the newest Solana
+    # pools and keep the PumpSwap ones (pump.fun graduations).
+    for page in (1, 2, 3):
+        body = cg.new_pools(page) or {}
+        body = {"data": [d for d in body.get("data", [])
+                         if d.get("relationships", {}).get("dex", {}).get("data", {}).get("id") == "pumpswap"]}
+        take(body, n_new - sum(1 for p in picks if p[2] == "newest graduation"), "newest graduation")
+        if sum(1 for p in picks if p[2] == "newest graduation") >= n_new:
+            break
     take(cg.dex_pools("pumpswap", "h24_volume_usd_desc"), n_active, "most traded (24 h)")
     return picks

@@ -291,7 +291,7 @@ def dashboard(ctx):
         f'<td class="n">{money(w["facts"]["vol_h24"])}</td></tr>' for w in watch)
     pred_rows = "".join(
         f'<tr><td>{e(p["label"])}</td><td class="n">{p["auc_1h"]}</td><td class="n">{p["auc_now"]}</td>'
-        f'<td>{spark_q(p["q_rates"])}</td><td class="note">{" / ".join(str(round(x)) for x in (p["q_rates"] or []))}</td></tr>'
+        f'<td>{spark_q(p["q_rates"])}</td><td class="note">{" / ".join("–" if x is None else str(round(x)) for x in (p["q_rates"] or []))}</td></tr>'
         for p in preds)
     cond_rows = "".join(
         f'<tr><td>{e(c["bucket"])}</td><td class="n">{c["n"]:,}</td><td class="n">{c["alive24_pct"] if c["alive24_pct"] is not None else "–"}% <span class="note">(n={c["n24"]})</span></td>'

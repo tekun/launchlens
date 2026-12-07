@@ -132,8 +132,8 @@ def vbars(items, key, label_key, fmt=lambda v: f"{v:.0f}%", ymax=None, aria="bar
     return "".join(out)
 
 
-def grouped_bars(items, series, label_key, aria):
-    """series: [(key, name, color)]; values in %."""
+def grouped_bars(items, series, label_key, aria, ymax=100):
+    """series: [(key, name, color)]; values in %. Optional item[key + "_lo"/"_hi"] draws a 95% interval."""
     W, H, left, bottom, top = 720, 220, 36, 30, 16
     pw, ph = W - left - 8, H - bottom - top
     gw = pw / max(len(items), 1)
@@ -141,19 +141,30 @@ def grouped_bars(items, series, label_key, aria):
     for t in range(0, 5):
         y = top + ph - ph * t / 4
         out.append(f'<line x1="{left}" x2="{W}" y1="{y:.1f}" y2="{y:.1f}" stroke="var(--grid)"/>'
-                   f'<text x="{left - 6}" y="{y + 4:.1f}" text-anchor="end">{25 * t}</text>')
+                   f'<text x="{left - 6}" y="{y + 4:.1f}" text-anchor="end">{ymax * t / 4:.0f}</text>')
     for i, it in enumerate(items):
         bw = gw * 0.7 / len(series)
         for j, (k, name, col) in enumerate(series):
             v = it.get(k)
             if v is None:
                 continue
-            h = ph * v / 100
+            h = ph * min(v, ymax) / ymax
             x = left + i * gw + gw * 0.15 + j * bw
             y = top + ph - h
+            lo, hi = it.get(k + "_lo"), it.get(k + "_hi")
+            ci = f" (95% CI {lo:.1f}–{hi:.1f}%, n={it.get(k + '_n')})" if lo is not None else ""
             out.append(f'<rect class="hit" x="{x + 1:.1f}" y="{y:.1f}" width="{bw - 2:.1f}" height="{h:.1f}" rx="3" fill="{col}">'
-                       f'<title>{e(it[label_key])} · {e(name)}: {v:.1f}%</title></rect>'
-                       f'<text class="lbl" x="{x + bw / 2:.1f}" y="{y - 4:.1f}" text-anchor="middle" style="font-size:11px">{v:.0f}%</text>')
+                       f'<title>{e(it[label_key])} · {e(name)}: {v:.1f}%{e(ci)}</title></rect>')
+            ty = y - 4
+            if lo is not None:
+                y_lo = top + ph - ph * min(lo, ymax) / ymax
+                y_hi = top + ph - ph * min(hi, ymax) / ymax
+                cx = x + bw / 2
+                out.append(f'<path d="M{cx:.1f},{y_lo:.1f} V{y_hi:.1f} M{cx - 4:.1f},{y_lo:.1f} h8 M{cx - 4:.1f},{y_hi:.1f} h8" '
+                           f'stroke="var(--ink)" stroke-width="1.2" fill="none"/>')
+                ty = min(ty, y_hi - 4)
+            out.append(f'<text class="lbl" x="{x + bw / 2:.1f}" y="{ty:.1f}" text-anchor="middle" '
+                       f'style="font-size:11px">{v:.0f}%</text>')
         out.append(f'<text x="{left + i * gw + gw / 2:.1f}" y="{H - 8}" text-anchor="middle">{e(it[label_key])}</text>')
     out.append("</svg>")
     legend = '<div class="legend">' + "".join(f'<span><i style="background:{c}"></i>{e(n)}</span>' for _, n, c in series) + "</div>"
@@ -226,6 +237,83 @@ def badge(b, score=None):
     return f'<span class="badge {BAND_CLASS[b]}">{BAND_ICON[b]} {e(b)}{s}</span>'
 
 
+def ci_cell(c):
+    if not c or not c["n"]:
+        return '<td class="n">–</td>'
+    return (f'<td class="n">{c["pct"]:.1f}% <span class="note">[{c["lo"]:.0f}–{c["hi"]:.0f}] n={c["n"]:,}</span></td>')
+
+
+OUT_NAMES = {"1h": "Above -50% at 1 h", "24h": "Above -50% at 24 h", "now": "Above -50% at snapshot"}
+
+
+def validation_section(v):
+    cal, test = v["calibration"], v["test"]
+    parts = []
+    for cp, title, main in (("at_graduation", "Scored at graduation", "1h"), ("at_1h", "Scored one hour after graduation", "now")):
+        outs = list(cal[cp]["base"].keys())
+        names = [b["band"] for b in cal[cp]["bands"]] + [b["band"] for b in test[cp]["bands"] if b["band"] not in
+                                                          [x["band"] for x in cal[cp]["bands"]]]
+        items = []
+        for name in names:
+            it = {"band": name}
+            for period, key in (("calibration", "cal"), ("test", "test")):
+                b = next((x for x in v[period][cp]["bands"] if x["band"] == name), None)
+                if b and b[main]["n"]:
+                    it.update({key: b[main]["pct"], key + "_lo": b[main]["lo"], key + "_hi": b[main]["hi"],
+                               key + "_n": b[main]["n"]})
+            items.append(it)
+        top = max([x.get(k + "_hi") or 0 for x in items for k in ("cal", "test")] + [10])
+        ymax = 100 if top > 60 else (60 if top > 40 else 40)
+        chart = grouped_bars(items, [("cal", f"Calibration {cal['from'][5:]} – {cal['to'][5:]} (in-sample)", "var(--o3)"),
+                                     ("test", f"Test {test['from'][5:]} – {test['to'][5:]} (out-of-sample)", "var(--o4)")],
+                             "band", f"{title}: {OUT_NAMES[main]} by band", ymax=ymax)
+        rows = ""
+        for period, lab in (("calibration", "Calibration"), ("test", "<b>Test (OOS)</b>")):
+            for b in v[period][cp]["bands"]:
+                rows += f'<tr><td>{lab}</td><td>{badge(b["band"])}</td>' + "".join(ci_cell(b.get(o)) for o in outs) + "</tr>"
+            base = v[period][cp]["base"]
+            rows += (f'<tr><td>{lab}</td><td class="note">all tokens</td>' + "".join(ci_cell(base[o]) for o in outs) + "</tr>")
+            rows += (f'<tr><td>{lab}</td><td class="note">AUC (score vs survival)</td>'
+                     + "".join(f'<td class="n">{v[period][cp]["auc"][o] if v[period][cp]["auc"][o] is not None else "–"}</td>' for o in outs) + "</tr>")
+        parts.append(f'<h3>{title}</h3><p class="note">Bars: {OUT_NAMES[main].lower()}, with 95% Wilson intervals.</p>{chart}'
+                     f'<details open><summary>All outcomes, n and 95% intervals</summary><div class="scroll"><table><tr><th>Window</th><th>Band</th>'
+                     + "".join(f'<th class="n">{OUT_NAMES[o]}</th>' for o in outs) + f'</tr>{rows}</table></div></details>')
+    th = v["thresholds"]
+    return "".join(parts) + (
+        f'<p class="note">Thresholds fitted on the calibration window only: liquidity bottom fifth &lt; ${th["calibration"]["liq_p20"]:,}, '
+        f'early-trader top fifth &ge; {th["calibration"]["traders_p80"]} (full-dataset values: ${th["full_dataset"]["liq_p20"]:,} / '
+        f'{th["full_dataset"]["traders_p80"]}). The 24 h outcome exists only for the random hourly-candle sample, so its intervals are wide. '
+        f'The snapshot is one CoinGecko re-pricing, so test tokens were 2–16 days old at the snapshot and calibration tokens 16–46 days: '
+        f'compare bands within a window, not across windows. AUC 0.5 = no separation.</p>')
+
+
+def profile_table(tp):
+    t, nw, d = tp.get("trending"), tp.get("newest"), tp.get("dataset")
+    if not t:
+        return ""
+
+    def g(x, k, fmt):
+        return "–" if not x or x.get(k) is None else fmt(x[k])
+    rows = [("Tokens", g(t, "n", str), g(nw, "n", str), g(d, "n", lambda x: f"{x:,}")),
+            ("Median pool age", g(t, "median_age_h", fmt_age), g(nw, "median_age_h", fmt_age), "at graduation"),
+            ("Pool younger than 7 days", g(t, "young_7d_pct", pctf), g(nw, "young_7d_pct", pctf), "100%"),
+            ("PumpSwap pool / pump.fun launch", g(t, "pumpswap_pct", pctf), g(nw, "pumpswap_pct", pctf), g(d, "pumpfun_pct", pctf)),
+            ("Median liquidity", g(t, "median_liq", money), g(nw, "median_liq", money), g(d, "median_liq", money)),
+            ("Median 24 h volume", g(t, "median_vol24", money), g(nw, "median_vol24", money), "–"),
+            ("Mint or freeze authority enabled", g(t, "auth_on_pct", pctf), g(nw, "auth_on_pct", pctf), g(d, "auth_on_pct", pctf)),
+            ("Median risk-context score", g(t, "median_score", lambda x: f"{x:.0f}"), g(nw, "median_score", lambda x: f"{x:.0f}"), "–")]
+    return ('<div class="scroll"><table><tr><th>Profile</th><th class="n">Trending today</th><th class="n">Newest graduations (live)</th>'
+            '<th class="n">Graduation dataset (at detection)</th></tr>'
+            + "".join(f'<tr><td>{e(a)}</td><td class="n">{b}</td><td class="n">{c}</td><td class="n">{x}</td></tr>' for a, b, c, x in rows)
+            + "</table></div>")
+
+
+def base_rate_txt(br):
+    if not br:
+        return '<span class="note">outside dataset ages</span>'
+    return f'{br[0]:.1f}% <span class="note">{e(br[2])}, n={br[1]:,}</span>'
+
+
 # ------------------------------------------------------------------ pages
 def token_page(tok, sc, stage_rows):
     f = tok["facts"]
@@ -283,7 +371,21 @@ fared in our dataset of graduated Solana tokens. Data provided by CoinGecko.</p>
 
 
 def dashboard(ctx):
-    h, horizon, weeks, preds, bt, cond, watch = (ctx[k] for k in ("headline", "horizon", "weeks", "preds", "backtest", "cond", "watch"))
+    h, horizon, weeks, preds, val, cond, watch = (ctx[k] for k in ("headline", "horizon", "weeks", "preds", "validation", "cond", "watch"))
+    trend = ctx.get("trending") or []
+    trend_rows = "".join(
+        f'<tr><td><a href="tokens/{e(w["mint"])}.html">{e(w["symbol"])}</a><br><span class="note">{e(w["dex"])}</span></td>'
+        f'<td>{badge(w["band"], w["score"])}</td><td class="n">{fmt_age(w["facts"]["age_h"])}</td>'
+        f'<td class="n">{money(w["facts"]["liq_usd"])}</td><td class="n">{money(w["facts"]["vol_h24"])}</td>'
+        f'<td class="n">{base_rate_txt(w.get("base_rate"))}</td></tr>' for w in trend)
+    tp = ctx.get("trend_profile") or {}
+    tprof = tp.get("trending") or {}
+    nb = tprof.get("bands", {})
+    trend_txt = (f'{tprof["n"]} trending tokens: {tprof.get("young_7d_pct") or 0:.0f}% have a pool younger than 7 days and '
+                 f'{tprof.get("pumpswap_pct") or 0:.0f}% trade on PumpSwap (pump.fun graduations). Risk-context bands: '
+                 + ", ".join(f"{nb[b]} {b}" for b in ("Lower", "Elevated", "High", "Extreme") if b in nb) + "."
+                 if tprof else "No trending data in this build.")
+    vt, vc = val["test"], val["calibration"]
     watch_rows = "".join(
         f'<tr><td><a href="tokens/{e(w["mint"])}.html">{e(w["symbol"])}</a><br><span class="note">{e(w["label"])}</span></td>'
         f'<td>{badge(w["band"], w["score"])}</td><td class="n">{fmt_age(w["facts"]["age_h"])}</td>'
@@ -299,8 +401,6 @@ def dashboard(ctx):
     hz_table = "".join(f'<tr><td>{e(r["label"])}</td><td class="n">{r["n"]:,}</td>' + "".join(
         f'<td class="n">{100 * c / max(sum(r["counts"]), 1):.1f}%</td>' for c in r["counts"]) +
         f'<td class="note">{e(r["source"])}</td></tr>' for r in horizon)
-    bt_g = bt["at_graduation"]
-    bt_1 = bt["at_1h"]
     body = f"""
 <h1>LaunchLens</h1>
 <p class="sub">Survival &amp; risk context for new Solana long-tail tokens. {h["n_tokens"]:,} pump.fun-era graduations
@@ -314,9 +414,22 @@ plus live checks of tokens graduating now. Built {e(ctx["built_utc"])}.</p>
 </div>
 <p class="disclaimer">LaunchLens gives <b>historical context, not financial advice</b>. Base rates describe groups of tokens, not any single token.</p>
 
+<div class="card"><h3 style="margin-top:0">Check any Solana token today</h3>
+<p>Run <code>python -m launchlens check &lt;MINT&gt;</code> (Python 3.9+, standard library only, no API key needed). LaunchLens pulls the token's pools,
+token info and OHLCV from the CoinGecko on-chain API and prints its risk-context score with every rule's points.
+<code>python -m launchlens build --mint &lt;MINT&gt;</code> also writes a token page like the ones below. See the README quick start.</p></div>
+
 <h2>Live watchlist</h2>
 <p class="sub">Graduated pump.fun tokens (PumpSwap pools) picked from the CoinGecko on-chain API at build time: the newest graduations and the most traded today. Click a token for its page.</p>
 <div class="card scroll"><table><tr><th>Token</th><th>Risk context</th><th class="n">Pool age</th><th class="n">vs first price</th><th class="n">Liquidity</th><th class="n">24 h volume</th></tr>{watch_rows}</table></div>
+
+<h2>Trending today</h2>
+<p class="sub">Tokens behind the pools trending on Solana right now (CoinGecko <code>/onchain/networks/solana/trending_pools</code>), each scored live
+and set against the graduation base rate for a token of the same age. {e(trend_txt)}</p>
+<div class="card scroll"><table><tr><th>Token</th><th>Risk context</th><th class="n">Pool age</th><th class="n">Liquidity</th><th class="n">24 h volume</th>
+<th class="n">Graduations above -50% at this age</th></tr>{trend_rows}</table>
+<p class="note">The base-rate column applies to launchpad graduations; for older or non-launchpad tokens read it as a reference point only.</p>
+<h3>Trending vs a typical graduation</h3>{profile_table(tp)}</div>
 
 <h2>What happens after graduation</h2>
 <p class="sub">Outcome mix by horizon, measured from the first price after graduation. The last row is new: every token re-priced with CoinGecko <code>/tokens/multi</code>; a token with no quoted price is counted as down 90%+.</p>
@@ -337,20 +450,21 @@ plus live checks of tokens graduating now. Built {e(ctx["built_utc"])}.</p>
 <p class="sub">AUC of each graduation-time signal against staying above -50% (0.5 = no signal; below 0.5 = higher values do worse). Bars: share alive today by quintile, low to high.</p>
 <div class="card scroll"><table><tr><th>Signal at graduation</th><th class="n">AUC 1 h</th><th class="n">AUC today</th><th>Alive today by quintile</th><th>%</th></tr>{pred_rows}</table></div>
 
-<h2>Does the risk score separate outcomes?</h2>
-<p class="sub">Back-test: the score's rules applied to dataset tokens with the information available at each checkpoint. In-sample, so read as a sanity check rather than proof.</p>
-<div class="card"><h3>Scored at graduation</h3>{grouped_bars(bt_g, [("surv1h_pct", "Above -50% at 1 h", "var(--o3)"), ("alive_now_pct", "Above -50% today", "var(--o4)")], "band", "Backtest at graduation")}
-<p class="note">{" · ".join(f'{b["band"]}: n={b["n"]:,}' for b in bt_g)}</p>
-<h3>Scored one hour after graduation</h3>{grouped_bars(bt_1, [("surv24_pct", "Above -50% at 24 h", "var(--o3)"), ("alive_now_pct", "Above -50% today", "var(--o4)")], "band", "Backtest at 1 hour")}
-<p class="note">{" · ".join(f'{b["band"]}: n(24 h)={b["n24"]}, n(today)={b["n_now"]:,}' for b in bt_1)}</p></div>
+<h2>Does the risk score hold up out of sample?</h2>
+<p class="sub">Chronological test without look-ahead. Thresholds and evidence are fitted on graduations from {e(vc["from"])} to {e(vc["to"])}
+(n={vc["n"]:,}), then the score is applied unchanged to the later {e(vt["from"])} – {e(vt["to"])} graduations (n={vt["n"]:,}),
+using only what was known at each decision point: at graduation (liquidity, early traders, mint/freeze authority) and at 1 hour
+(return and liquidity at 1 h, authorities). Survival = price above -50% of the first price after graduation.</p>
+<div class="card">{validation_section(val)}</div>
 
 <h2>How it works</h2>
 <div class="card"><ol>
 <li><b>History</b>: {h["n_tokens"]:,} graduations recorded Oct 16 – Nov 30 2026 (prior work, CC BY 4.0).</li>
 <li><b>Re-measure</b>: LaunchLens re-prices the whole cohort with CoinGecko <code>/onchain/networks/solana/tokens/multi</code> (30 mints per call) and caches responses in sqlite.</li>
-<li><b>Live check</b>: for any mint it pulls pools, token info (authorities, holders, GT score) and OHLCV, then scores seven transparent rules whose evidence comes from the dataset.</li>
+<li><b>Validate</b>: the score is fitted on the early weeks and tested on the last two weeks of graduations (out of sample).</li>
+<li><b>Live check</b>: for any mint, or the tokens trending today, it pulls pools, token info (authorities, holders, GT score) and OHLCV, then scores seven transparent rules whose evidence comes from the dataset.</li>
 <li><b>Publish</b>: one static HTML dashboard plus a page per token. No backend, no wallet, no keys in the output.</li>
-</ol><p class="note">CoinGecko calls this build: {ctx["calls"]} ({e(ctx["mode"])} mode). Source: <a href="https://github.com/">GitHub repo (see README)</a>.</p></div>
+</ol><p class="note">CoinGecko calls this build: {ctx["calls"]} ({e(ctx["mode"])} mode). Source: <a href="https://github.com/tekun/launchlens">github.com/tekun/launchlens</a>.</p></div>
 """
     return page("LaunchLens", body, "Survival and risk context for new Solana long-tail tokens, built on the CoinGecko on-chain API")
 

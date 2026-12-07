@@ -12,6 +12,7 @@ Endpoints used (all under the `solana` network):
   /networks/solana/pools/{pool}/ohlcv/{tf}       OHLCV candles
   /networks/solana/new_pools                      newest pools, filtered to PumpSwap (discovery)
   /networks/solana/dexes/pumpswap/pools          most-traded graduated pump.fun pools (discovery)
+  /networks/solana/trending_pools                 pools trending on CoinGecko / GeckoTerminal today
 Plus the CoinGecko core API /simple/price for the SOL/USD reference.
 
 Data provided by CoinGecko (https://www.coingecko.com).
@@ -134,6 +135,9 @@ class CoinGecko:
 
     def new_pools(self, page=1, ttl=300):
         return self.get("/networks/solana/new_pools", {"page": page}, ttl=ttl)
+
+    def trending_pools(self, page=1, ttl=900):
+        return self.get("/networks/solana/trending_pools", {"page": page}, ttl=ttl)
 
     def sol_price(self, ttl=600):
         body = self.get("/simple/price", {"ids": "solana", "vs_currencies": "usd"}, ttl=ttl, core=True)

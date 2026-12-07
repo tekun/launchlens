@@ -45,6 +45,17 @@ def pct(n, d):
     return None if not d else round(100.0 * n / d, 1)
 
 
+def wilson(k, n, z=1.96):
+    """Wilson score interval for a proportion, in percent (lo, hi). (None, None) when n = 0."""
+    if not n:
+        return None, None
+    p = k / n
+    den = 1 + z * z / n
+    mid = (p + z * z / (2 * n)) / den
+    half = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / den
+    return round(100 * max(0.0, mid - half), 1), round(100 * min(1.0, mid + half), 1)
+
+
 def auc(pairs):
     """Rank AUC of score vs binary label: P(score of a positive > score of a negative)."""
     pairs = [(s, y) for s, y in pairs if s is not None and y is not None]
@@ -230,3 +241,30 @@ def headline(rows, cohort):
                   "median_age_days": median([c["age_days"] for c in cohort]),
                   "graduated_with_cg_id": sum(1 for c in cohort if c.get("coingecko_coin_id"))})
     return h
+
+
+def dataset_profile(rows):
+    """Profile of the graduation dataset at detection, to compare with tokens trending today."""
+    auth = [r for r in rows if r["mint_off"] is not None or r["freeze_off"] is not None]
+    return {"n": len(rows), "median_liq": median([r["liq"] for r in rows]),
+            "pumpfun_pct": pct(sum(1 for r in rows if r["launchpad"] == "pump.fun"), len(rows)),
+            "auth_on_pct": pct(sum(1 for r in auth if r["mint_off"] == 0 or r["freeze_off"] == 0), len(auth))}
+
+
+def base_rate_at_age(rows, cohort, age_h):
+    """Share of graduations above -50% at roughly this age: (pct, n, how) or None.
+    < 1 h -> 1 h outcome; < 24 h -> 24 h outcome (sample); otherwise CoinGecko snapshot of
+    cohort tokens whose age was within 0.67x-1.5x of this one."""
+    if age_h is None:
+        return None
+    if age_h < 1:
+        s = [r["survived_1h"] for r in rows if r["survived_1h"] is not None]
+        return pct(sum(s), len(s)), len(s), "at 1 h"
+    if age_h < 24:
+        s = [r["ret_24h"] > -0.5 for r in rows if r["ret_24h"] is not None]
+        return pct(sum(s), len(s)), len(s), "at 24 h"
+    d = age_h / 24
+    sub = [c for c in cohort if c["age_days"] is not None and d / 1.5 <= c["age_days"] <= d * 1.5]
+    if len(sub) < 30:
+        return None
+    return pct(sum(c["alive_now"] for c in sub), len(sub)), len(sub), f"at {d / 1.5:.0f}–{d * 1.5:.0f} days"

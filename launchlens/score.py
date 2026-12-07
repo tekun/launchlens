@@ -3,8 +3,8 @@
 The score is a sum of named rules. Each rule has fixed points, a plain-language trigger,
 and the evidence the graduation dataset gives for it (computed, not typed in). A higher
 score means "tokens in this situation have usually lost most of their value".
-The same rules are back-tested on the dataset (see `backtest`) so their usefulness is
-measured, not asserted.
+The same rules are validated out of sample on later graduations (see `oos.py`), so their
+usefulness is measured, not asserted.
 """
 from .baseline import lookup, pct, quintiles
 
@@ -158,51 +158,6 @@ def score(f, ev):
     total = min(100, sum(r["points"] for r in rs))
     known = sum(r["max"] for r in rs if r["known"])
     return {"score": total, "band": band(total), "rules": rs, "coverage": known}
-
-
-def backtest(ev: Evidence):
-    """Apply the computable rules to dataset tokens at two checkpoints and report realised outcomes."""
-    res = {"at_graduation": {}, "at_1h": {}}
-    by_mint = {c["mint"]: c for c in ev.cohort}
-    for r in ev.rows:
-        if r["survived_1h"] is None:
-            continue
-        f = {"age_h": 0.0, "liq_usd": r["liq"], "traders_m5": r["traders5m"],
-             "mint_authority": r["mint_off"] == 0 if r["mint_off"] is not None else None,
-             "freeze_authority": r["freeze_off"] == 0 if r["freeze_off"] is not None else None}
-        b = band(score(f, ev)["score"])
-        d = res["at_graduation"].setdefault(b, [0, 0, 0, 0])
-        d[0] += 1
-        d[1] += r["survived_1h"]
-        c = by_mint.get(r["mint"])
-        if c:
-            d[2] += 1
-            d[3] += c["alive_now"]
-        if r["ret_1h"] is None:
-            continue
-        f1 = {"age_h": 1.0, "ret_since_first": r["ret_1h"], "liq_usd": r["liq_1h"]}
-        b1 = band(score(f1, ev)["score"])
-        d = res["at_1h"].setdefault(b1, [0, 0, 0, 0, 0, 0])
-        if r["ret_24h"] is not None:
-            d[0] += 1
-            d[1] += 1 if r["ret_24h"] > -0.5 else 0
-        if c:
-            d[2] += 1
-            d[3] += c["alive_now"]
-    out = {}
-    for k, v in res.items():
-        out[k] = []
-        for name in ["Lower", "Elevated", "High", "Extreme"]:
-            if name not in v:
-                continue
-            d = v[name]
-            if k == "at_graduation":
-                out[k].append({"band": name, "n": d[0], "surv1h_pct": pct(d[1], d[0]),
-                               "n_now": d[2], "alive_now_pct": pct(d[3], d[2])})
-            else:
-                out[k].append({"band": name, "n24": d[0], "surv24_pct": pct(d[1], d[0]),
-                               "n_now": d[2], "alive_now_pct": pct(d[3], d[2])})
-    return out
 
 
 def fmt_age(h):

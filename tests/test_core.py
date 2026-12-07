@@ -5,8 +5,10 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from launchlens.baseline import auc, bucket, median  # noqa: E402
+from launchlens.baseline import auc, base_rate_at_age, bucket, median, wilson  # noqa: E402
 from launchlens.dataset import load  # noqa: E402
+from launchlens.live import profile  # noqa: E402
+from launchlens.oos import SPLIT_UTC, features_at_1h, features_at_graduation, validate  # noqa: E402
 from launchlens.score import Evidence, band, score  # noqa: E402
 
 
@@ -43,6 +45,35 @@ class Core(unittest.TestCase):
         s = score({}, self.ev)
         self.assertEqual(s["score"], 0)
         self.assertFalse(any(r["hit"] for r in s["rules"]))
+
+
+    def test_wilson(self):
+        lo, hi = wilson(5, 10)
+        self.assertTrue(lo < 50 < hi)
+        self.assertEqual(wilson(0, 0), (None, None))
+        self.assertEqual(wilson(0, 20)[0], 0.0)
+
+    def test_oos_split_has_no_look_ahead(self):
+        v = validate(self.rows, [])
+        self.assertLess(v["calibration"]["to"], SPLIT_UTC)
+        self.assertGreaterEqual(v["test"]["from"], SPLIT_UTC)
+        self.assertEqual(v["calibration"]["n"] + v["test"]["n"], len(self.rows))
+        # decision-point features never include outcome columns
+        r = self.rows[0]
+        for f in (features_at_graduation(r), features_at_1h(r)):
+            self.assertFalse({"ret_24h", "survived_1h", "survived_24h", "max_ret_1h"} & set(f))
+        self.assertNotIn("ret_since_first", features_at_graduation(r))
+        band_n = sum(b["1h"]["n"] for b in v["test"]["at_graduation"]["bands"])
+        self.assertEqual(band_n, v["test"]["at_graduation"]["base"]["1h"]["n"])
+
+    def test_base_rate_and_profile(self):
+        self.assertEqual(base_rate_at_age(self.rows, [], 0.5)[2], "at 1 h")
+        self.assertIsNone(base_rate_at_age(self.rows, [], 24 * 400))
+        tok = {"facts": {"age_h": 2.0, "mint_authority": False, "freeze_authority": True, "liq_usd": 1000.0,
+                         "vol_h24": 50.0}, "dex": "pumpswap", "score": 40, "band": "Elevated"}
+        p = profile([tok])
+        self.assertEqual(p["auth_on_pct"], 100.0)
+        self.assertEqual(p["young_7d_pct"], 100.0)
 
 
 if __name__ == "__main__":

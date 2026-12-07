@@ -2,7 +2,7 @@
 import time
 
 from .api import CoinGecko, fnum
-from .baseline import iso_to_ts
+from .baseline import iso_to_ts, median, pct
 
 QUOTES = {"So11111111111111111111111111111111111111112",  # wSOL
           "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",  # USDC
@@ -144,3 +144,41 @@ def discover(cg: CoinGecko, n_new=8, n_active=6):
             break
     take(cg.dex_pools("pumpswap", "h24_volume_usd_desc"), n_active, "most traded (24 h)")
     return picks
+
+
+def trending(cg: CoinGecko, n=8):
+    """Tokens behind the pools trending on Solana right now (GET /networks/solana/trending_pools).
+    Quote assets (SOL, USDC, USDT) are skipped; each token appears once."""
+    picks, seen = [], set()
+    for d in (cg.trending_pools() or {}).get("data", []):
+        if len(picks) >= n:
+            break
+        rel = d.get("relationships") or {}
+        base = ((rel.get("base_token") or {}).get("data") or {}).get("id", "").split("_", 1)[-1]
+        if not base or base in seen or base in QUOTES:
+            continue
+        seen.add(base)
+        picks.append((base, d["attributes"]["address"], "trending today"))
+    return picks
+
+
+def profile(toks):
+    """Summary of a group of live-checked tokens (dicts from `check` with score/band added)."""
+    if not toks:
+        return None
+    f = [t["facts"] for t in toks]
+    ages = [x["age_h"] for x in f if x["age_h"] is not None]
+    auth = [x for x in f if x["mint_authority"] is not None or x["freeze_authority"] is not None]
+    bands = {}
+    for t in toks:
+        bands[t["band"]] = bands.get(t["band"], 0) + 1
+    return {"n": len(toks),
+            "median_age_h": median(ages),
+            "young_24h_pct": pct(sum(1 for a in ages if a < 24), len(ages)),
+            "young_7d_pct": pct(sum(1 for a in ages if a < 24 * 7), len(ages)),
+            "pumpswap_pct": pct(sum(1 for t in toks if t["dex"] == "pumpswap"), len(toks)),
+            "median_liq": median([x["liq_usd"] for x in f]),
+            "median_vol24": median([x["vol_h24"] for x in f]),
+            "auth_on_pct": pct(sum(1 for x in auth if x["mint_authority"] or x["freeze_authority"]), len(auth)),
+            "median_score": median([t["score"] for t in toks]),
+            "bands": bands}
